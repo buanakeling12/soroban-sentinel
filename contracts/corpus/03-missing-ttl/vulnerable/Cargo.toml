@@ -1,0 +1,13 @@
+[package]
+name = "03-missing-ttl-vulnerable"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = "22"
+
+[profile.release]
+overflow-checks = true
