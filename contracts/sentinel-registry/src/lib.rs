@@ -1,4 +1,5 @@
 #![no_std]
+#![allow(clippy::too_many_arguments)]
 use soroban_sdk::{
     contract, contractimpl, contracttype, symbol_short, Address, BytesN, Env, String,
 };
@@ -54,11 +55,9 @@ impl SentinelRegistry {
             .storage()
             .instance()
             .get(&DataKey::TotalAudits)
-            .unwrap_or(0)
-            + 1;
-        env.storage()
-            .instance()
-            .set(&DataKey::TotalAudits, &total);
+            .unwrap_or(0u32)
+            .saturating_add(1u32);
+        env.storage().instance().set(&DataKey::TotalAudits, &total);
         env.storage().instance().extend_ttl(17280, 518400);
 
         env.events()
