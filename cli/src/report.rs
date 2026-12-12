@@ -56,20 +56,22 @@ fn grade_for(score: i32) -> &'static str {
 }
 
 pub fn build_report(dir: &Path, files: &[ScannedFile], mut findings: Vec<Finding>) -> Report {
-    findings.sort_by(|a, b| (a.file.clone(), a.line).cmp(&(b.file.clone(), b.line)));
+    findings.sort_by_key(|f| (f.file.clone(), f.line));
     let critical = findings.iter().filter(|f| f.severity == "CRITICAL").count();
     let high = findings.iter().filter(|f| f.severity == "HIGH").count();
     let medium = findings.iter().filter(|f| f.severity == "MEDIUM").count();
     let score = (100 - (critical as i32 * 30 + high as i32 * 20 + medium as i32 * 10)).max(0);
+    // Bind the hash to the file set: path + content, so renaming or splitting
+    // a file changes the digest.
     let mut hasher = Sha256::new();
     for f in files {
+        hasher.update(f.path.as_bytes());
+        hasher.update(b"\0");
         hasher.update(f.source.as_bytes());
+        hasher.update(b"\0");
     }
     let hash = format!("{:x}", hasher.finalize());
-    let project_name = dir
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
+    let project_name = crate::scanner::project_label(dir);
     Report {
         schema_version: "1.0.0",
         tool_version: "0.1.0",

@@ -1,3 +1,8 @@
 [workspace]
 members = ["cli", "contracts/sentinel-registry"]
 resolver = "2"
+
+# Release profile lives at the workspace root: cargo ignores [profile.*]
+# in a non-root workspace member.
+[profile.release]
+overflow-checks = true

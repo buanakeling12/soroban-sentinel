@@ -1,6 +1,6 @@
 use crate::autofix;
 use crate::rules::{bare_ident, norm, Finding};
-use crate::scanner::{line_text, ScannedFile};
+use crate::scanner::ScannedFile;
 
 /// SOR-005 — Unbounded loop / shared instance storage bloat.
 /// Severity: HIGH (-20).
@@ -12,9 +12,10 @@ pub fn check(f: &ScannedFile) -> Vec<Finding> {
         }
         // (a) for loop over a Vec<T> parameter without a length check.
         for lp in &func.for_loops {
-            let vec_param = func.params.iter().find(|(n, t)| {
-                norm(t).contains("Vec<") && lp.iter_text.contains(n.as_str())
-            });
+            let vec_param = func
+                .params
+                .iter()
+                .find(|(n, t)| norm(t).contains("Vec<") && lp.iter_text.contains(n.as_str()));
             if let Some((pname, _)) = vec_param {
                 // The length check must come BEFORE the loop (spec: "sebelumnya").
                 let len_before = func
@@ -22,14 +23,15 @@ pub fn check(f: &ScannedFile) -> Vec<Finding> {
                     .map(|i| i < lp.stmt_idx)
                     .unwrap_or(false);
                 if !len_before {
-                    let fix = autofix::diff_insert(
+                    let fix = autofix::diff_insert_before(
                         &f.path,
-                        &line_text(&f.source, lp.line),
+                        &f.source,
                         lp.line,
                         &[format!(
-                            "    assert!({}.len() <= 50, \"batch limit exceeded\");",
+                            "assert!({}.len() <= 50, \"batch limit exceeded\");",
                             pname
                         )],
+                        0,
                     );
                     out.push(Finding {
                         rule_id: "SOR-005",
@@ -55,15 +57,17 @@ pub fn check(f: &ScannedFile) -> Vec<Finding> {
             }
             if let Some(key) = c.args.first() {
                 let key_id = bare_ident(key);
-                let is_user_param = func.params.iter().any(|(n, t)| {
-                    *n == key_id && norm(t).contains("Address")
-                });
+                let is_user_param = func
+                    .params
+                    .iter()
+                    .any(|(n, t)| *n == key_id && norm(t).contains("Address"));
                 if is_user_param {
-                    let fix = autofix::diff_insert(
+                    let fix = autofix::diff_insert_before(
                         &f.path,
-                        &line_text(&f.source, c.line),
+                        &f.source,
                         c.line,
-                        &["    // Move per-user state to persistent() storage instead of shared instance() storage.".to_string()],
+                        &["// Move per-user state to persistent() storage instead of shared instance() storage.".to_string()],
+                        0,
                     );
                     out.push(Finding {
                         rule_id: "SOR-005",

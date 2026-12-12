@@ -61,6 +61,13 @@ pub struct FnInfo {
     pub first_len_check_idx: Option<usize>,
     pub for_loops: Vec<ForLoopInfo>,
     pub is_test: bool,
+    /// Plain (non-method) function calls made from this function body, e.g.
+    /// `only_admin(&env)`. Used to resolve auth performed inside helpers.
+    pub called_fns: Vec<String>,
+    /// True when the function is a `#[contractimpl]` entrypoint.
+    pub is_contract_entrypoint: bool,
+    /// True when raw arithmetic was seen inside a macro invocation.
+    pub has_binary_op_in_macro: bool,
     /// (variable name, initializer source text) for `let` bindings in the fn.
     pub let_bindings: Vec<(String, String)>,
 }
@@ -94,7 +101,10 @@ fn type_text(t: &syn::Type) -> String {
 /// True if the call chain is a storage write: storage tier + set/remove.
 pub fn is_storage_mutation(chain: &[String]) -> bool {
     chain.iter().any(|m| m == "storage")
-        && matches!(chain.last().map(|s| s.as_str()), Some("set") | Some("remove"))
+        && matches!(
+            chain.last().map(|s| s.as_str()),
+            Some("set") | Some("remove")
+        )
 }
 
 /// True if the chain touches the given storage tier ("persistent" / "instance" / "temporary").
@@ -126,6 +136,8 @@ pub fn bare_ident(s: &str) -> String {
 struct BodyVisitor {
     info: FnInfo,
     stmt_counter: usize,
+    /// Depth of macro invocations currently being visited.
+    macro_depth: usize,
 }
 
 impl<'ast> Visit<'ast> for BodyVisitor {
@@ -142,7 +154,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                 self.info.first_len_check_idx = Some(self.stmt_counter);
             }
         }
-        if method.starts_with("checked_") || method.starts_with("saturating_") {
+        if method.starts_with("checked_")
+            || method.starts_with("saturating_")
+            || method.starts_with("overflowing_")
+        {
             self.info.uses_checked_math = true;
         }
         let chain = method_chain(&syn::Expr::MethodCall(node.clone()));
@@ -158,6 +173,37 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         visit::visit_expr_method_call(self, node);
     }
 
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        // `assert!(items.len() <= 50, "...")` hides the `.len()` call inside
+        // macro tokens. Parse the macro arguments as expressions so the
+        // length-check detection (SOR-005) sees them.
+        let parsed = node.parse_body_with(
+            syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+        );
+        if let Ok(exprs) = parsed {
+            self.macro_depth += 1;
+            for e in exprs {
+                self.visit_expr(&e);
+            }
+            self.macro_depth -= 1;
+        }
+        visit::visit_macro(self, node);
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        // Plain (non-method) call, e.g. `only_admin(&env)`. Recorded so rules
+        // can resolve authorization performed inside helper functions.
+        if let syn::Expr::Path(p) = &*node.func {
+            if p.path.segments.len() == 1 {
+                let name = p.path.segments[0].ident.to_string();
+                if !self.info.called_fns.contains(&name) {
+                    self.info.called_fns.push(name);
+                }
+            }
+        }
+        visit::visit_expr_call(self, node);
+    }
+
     fn visit_expr_binary(&mut self, node: &'ast syn::ExprBinary) {
         // syn 2 parses `a += b` as ExprBinary with BinOp::AddAssign, so the
         // compound forms are covered here too.
@@ -170,9 +216,15 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                 | syn::BinOp::SubAssign(_)
                 | syn::BinOp::MulAssign(_)
         ) {
-            self.info.has_binary_op = true;
-            if self.info.first_binary_op_line.is_none() {
-                self.info.first_binary_op_line = Some(node.left.span().start().line);
+            if self.macro_depth > 0 {
+                // Arithmetic inside a macro invocation is not attributable to
+                // the contract source; v0.1 ignores it.
+                self.info.has_binary_op_in_macro = true;
+            } else {
+                self.info.has_binary_op = true;
+                if self.info.first_binary_op_line.is_none() {
+                    self.info.first_binary_op_line = Some(node.left.span().start().line);
+                }
             }
         }
         visit::visit_expr_binary(self, node);
@@ -205,15 +257,20 @@ impl<'ast> Visit<'ast> for BodyVisitor {
 struct FnVisitor<'a> {
     source: &'a str,
     fns: Vec<FnInfo>,
+    /// Inside a `#[cfg(test)]` module.
+    in_test_mod: bool,
+    /// Inside a `#[contractimpl]` impl block.
+    in_contract_impl: bool,
 }
 
 impl<'a> FnVisitor<'a> {
     fn process_fn(&mut self, sig: &syn::Signature, block: &syn::Block, attrs: &[syn::Attribute]) {
         let name = sig.ident.to_string();
-        let is_test = attrs.iter().any(|a| {
-            let t = quote::quote!(#a).to_string();
-            t.contains("test")
-        });
+        let is_test = self.in_test_mod
+            || attrs.iter().any(|a| {
+                let t = quote::quote!(#a).to_string();
+                t.contains("test")
+            });
         let line = sig.fn_token.span().start().line;
         let snippet = self
             .source
@@ -244,9 +301,13 @@ impl<'a> FnVisitor<'a> {
                 first_len_check_idx: None,
                 for_loops: Vec::new(),
                 is_test,
+                called_fns: Vec::new(),
+                is_contract_entrypoint: self.in_contract_impl,
+                has_binary_op_in_macro: false,
                 let_bindings: Vec::new(),
             },
             stmt_counter: 0,
+            macro_depth: 0,
         };
         body.visit_block(block);
         self.fns.push(body.info);
@@ -261,6 +322,26 @@ impl<'a, 'ast> Visit<'ast> for FnVisitor<'a> {
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
         self.process_fn(&node.sig, &node.block, &node.attrs);
     }
+
+    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        let was = self.in_test_mod;
+        let t = quote::quote!(#node.attrs).to_string();
+        if t.contains("test") {
+            self.in_test_mod = true;
+        }
+        visit::visit_item_mod(self, node);
+        self.in_test_mod = was;
+    }
+
+    fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        let was = self.in_contract_impl;
+        let t = quote::quote!(#node.attrs).to_string();
+        if t.contains("contractimpl") {
+            self.in_contract_impl = true;
+        }
+        visit::visit_item_impl(self, node);
+        self.in_contract_impl = was;
+    }
 }
 
 /// Collect per-function analysis info for every function in a parsed file.
@@ -268,6 +349,8 @@ pub fn collect_fns(ast: &syn::File, source: &str) -> Vec<FnInfo> {
     let mut v = FnVisitor {
         source,
         fns: Vec::new(),
+        in_test_mod: false,
+        in_contract_impl: false,
     };
     v.visit_file(ast);
     v.fns

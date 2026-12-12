@@ -6,8 +6,15 @@ mod report;
 mod rules;
 mod scanner;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Parser)]
-#[command(name = "soroban-sentinel", version, about = "Security scanner for Soroban smart contracts")]
+#[command(
+    name = "soroban-sentinel",
+    version,
+    about = "Security scanner for Soroban smart contracts"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -31,7 +38,7 @@ enum Commands {
 }
 
 fn run_scan(path: &Path) -> report::Report {
-    let (files, cargo_toml) = scanner::scan_dir(path);
+    let files = scanner::scan_dir(path);
     let mut findings = Vec::new();
     for f in &files {
         findings.extend(rules::sor001_auth::check(f));
@@ -40,9 +47,7 @@ fn run_scan(path: &Path) -> report::Report {
         findings.extend(rules::sor005_loop::check(f));
         findings.extend(rules::sor006_crosscall::check(f));
     }
-    if let Some(toml_text) = &cargo_toml {
-        findings.extend(rules::sor002_overflow::check(&files, toml_text));
-    }
+    findings.extend(rules::sor002_overflow::check(&files));
     report::build_report(path, &files, findings)
 }
 
