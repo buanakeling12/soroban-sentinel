@@ -12,10 +12,12 @@ Stellar Testnet.
 > `cargo fmt --check` bersih, self-scan `sentinel-registry` = skor 100 / 0 temuan,
 > 7/7 Auto-Fix Diff applicable, 6/6 korpus round-trip bersih, fixture dashboard
 > cocok byte-for-byte dengan output scanner.
-> **Yang BELUM ada di repo ini:** `.github/workflows/ci.yml` (file-nya ada, tapi token
-> push gue tidak punya scope `workflow` → harus di-commit lewat UI GitHub) dan
-> **belum ada deploy ke Stellar Testnet** (jadi belum ada Contract ID / tx hash asli —
-> jangan klaim "attestation on-chain" kalau belum ada buktinya).
+> **Deploy Stellar Testnet (14 Des 2026):** `sentinel-registry` live di testnet.
+> Contract ID: `CBFOPDQLDBEOAPSXLYUWGRPKRECQBAAIFT3O7VFU5VZPUEFAO7SPXXXK`
+> Deploy tx: `c897c110f29b7decbdc78b3a300a696db2dcc859799ad8839ab2568cfdc83f10`
+> register_audit tx (self-scan skor 100): `ecbd9b147375e3aa558de3a46f7d5a2a51d0dda7380d6f04eb2dc45780e6c3ad`
+> Explorer: https://stellar.expert/explorer/testnet/contract/CBFOPDQLDBEOAPSXLYUWGRPKRECQBAAIFT3O7VFU5VZPUEFAO7SPXXXK
+> Yang belum: `.github/workflows/ci.yml` (token push tanpa scope `workflow`, commit via UI GitHub).
 
 ## Rule v0.1 (6 rule Soroban-spesifik)
 
@@ -110,7 +112,6 @@ source + skor + jumlah temuan** identik dengan output scanner asli, dan
 ## Roadmap (belum dikerjakan)
 
 - Commit `.github/workflows/ci.yml` (file sudah siap; butuh commit lewat UI GitHub)
-- Deploy `sentinel-registry` ke Stellar Testnet → isi Contract ID + tx hash asli
 - Verifikasi E2E on-chain: scan → register_audit → get_audit → cocokkan hash
 
 ## Lisensi
